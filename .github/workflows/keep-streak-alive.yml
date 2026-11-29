@@ -1,0 +1,55 @@
+name: Keep contribution streak alive
+
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-streak-alive-main
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Commit a heartbeat if main has no commits today
+        shell: bash
+        env:
+          TZ: Asia/Kolkata
+          GIT_USER_NAME: ${{ vars.STREAK_GIT_NAME || 'dib-00' }}
+          GIT_USER_EMAIL: ${{ secrets.STREAK_GIT_EMAIL }}
+        run: |
+          now=$(date +%s)
+          today=$(date -d "@$now" +%F)
+          start=$(date -d "$today 00:00:00" +%s)
+          commits_today=$(git log --since-as-filter="@$start" --until="@$now" -1 --format=%H)
+          if [[ -n "$commits_today" ]]; then
+            echo "Main already has a commit dated $today in IST."
+            exit 0
+          fi
+
+          printf 'UTC: %s\nIST: %s\n' \
+            "$(date -u -d "@$now" '+%Y-%m-%d %H:%M:%S %Z')" \
+            "$(date -d "@$now" '+%Y-%m-%d %H:%M:%S %Z')" > heartbeat.txt
+          git add -- heartbeat.txt
+          if git diff --cached --quiet; then
+            echo 'Heartbeat is unchanged.'
+            exit 0
+          fi
+
+          if [[ -z "$GIT_USER_EMAIL" ]]; then
+            echo '::error::Set the STREAK_GIT_EMAIL Actions secret to an email associated with your GitHub account.'
+            exit 1
+          fi
+          git config user.name "$GIT_USER_NAME"
+          git config user.email "$GIT_USER_EMAIL"
+          git commit -m "chore: update daily heartbeat"
+          git push origin HEAD:refs/heads/main
